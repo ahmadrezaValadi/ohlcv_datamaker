@@ -608,9 +608,6 @@ class TrendCalculator(FunctionalArchitecture):
         )
 
 
-    # --------------------------------------------------
-    # 1. TREND CALCULATIONS
-    # --------------------------------------------------
 
     def trend_direction(self):
 
@@ -625,9 +622,6 @@ class TrendCalculator(FunctionalArchitecture):
         )
 
     def volume_condition(self):
-        # --------------------------------------------------
-        # Volume conditions
-        # --------------------------------------------------
 
         volume = (
             self.data["volume"]
@@ -646,18 +640,14 @@ class TrendCalculator(FunctionalArchitecture):
         )
 
     def candle_midpoint(self):
-        # --------------------------------------------------
-        # Candle midpoint
-        # --------------------------------------------------
+
 
         self.df["avg_candle"] = (
             self.data["High"] + self.data["Low"]
         ) / 2
 
     def candle_colors(self):
-        # --------------------------------------------------
-        # Candle colors
-        # --------------------------------------------------
+
 
         self.df["COLOR_HA"] = np.where(
             self.data_HA["Close"] > self.data_HA["Open"],
@@ -672,9 +662,7 @@ class TrendCalculator(FunctionalArchitecture):
         )
 
     def Consecutive_bullish_candles(self):
-        # --------------------------------------------------
-        # Consecutive bullish candles
-        # --------------------------------------------------
+
 
         bars_up = self.config["consecutiveBarsUp"]
 
@@ -691,9 +679,7 @@ class TrendCalculator(FunctionalArchitecture):
 
 
     def Consecutive_bearish_candles(self):
-        # --------------------------------------------------
-        # Consecutive bearish candles
-        # --------------------------------------------------        
+ 
         bars_down = self.config["consecutiveBarsDown"]
 
         self.in_downtrend = pd.Series(
@@ -707,9 +693,7 @@ class TrendCalculator(FunctionalArchitecture):
                 self.df["COLOR"].shift(i) == 0
             )
 
-    # --------------------------------------------------
-    # Moving average cross
-    # --------------------------------------------------
+
     def moving_average_cross(self):
         self.ma_cross = (
             self.smafast >= self.smaslow
