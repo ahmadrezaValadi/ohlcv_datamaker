@@ -2,7 +2,6 @@ import numpy as np
 import pandas as pd
 import req
 
-import pdb
 from req import BollingerBands
 from req import StochasticSlow
 from abc import ABC, abstractmethod
@@ -10,9 +9,9 @@ from abc import ABC, abstractmethod
 class FunctionalArchitecture(ABC):
     
     
-    def __init__(self, data: pd.DataFrame, data_ha: pd.DataFrame=None, configs: dict=None, **kwargs):
+    def __init__(self, data: pd.DataFrame, data_ha: pd.DataFrame=None, configs: dict=None):
         
-        super().__init__(**kwargs)
+        super().__init__()
         self.data = data
         self.config = {
             **DEFAULT_CONFIG,
@@ -38,7 +37,7 @@ DEFAULT_CONFIG = {
     "rsi_ma_period": 14,
     "rsi_period": 16,
     "adx_period": 14,
-    "self.cci_period": 20,
+    "cci_period": 20,
     "ema_period": 50,
 
     "psar_start": 0.02,
@@ -75,9 +74,9 @@ DEFAULT_CONFIG = {
 class CandleCalculation(FunctionalArchitecture):
     
     
-    def __init__(self,):
+    def __init__(self, data: pd.DataFrame, data_ha: pd.DataFrame=None, configs: dict=None):
         
-        super().__init__()
+        super().__init__(data, data_ha, configs)
         self.rtol = self.config.get("npRtol", 1e-5)
         self.atol = self.config.get("npAtol", 1e-8)
 
@@ -327,7 +326,7 @@ class CandleCalculation(FunctionalArchitecture):
             rtol=self.rtol,
             atol=self.atol
         )
-
+    
     # --------------------------------------------------
     # 4. CANDLE DIRECTION
     # --------------------------------------------------
@@ -367,18 +366,18 @@ class CandleCalculation(FunctionalArchitecture):
         self.relation_calculate()
         self.direction_calculate()
 
-        
+        return self
 
 
 class IndicatorOcillatorCalculation(FunctionalArchitecture):
 
-    def __init__(self):
+    def __init__(self, data: pd.DataFrame, data_ha: pd.DataFrame=None, configs: dict=None):
         
-        super().__init__()
+        super().__init__(data, data_ha, configs)
         self.ha_instance = req.HeikinAshi()
         self.ichimoku_instance = req.IchimokuCloud()
         self.ma_instance = req.MovingAverages()        
-        self.cci_period = self.config["self.cci_period"]
+        self.cci_period = self.config["cci_period"]
          
         
     # --------------------------------------------------
@@ -521,7 +520,7 @@ class IndicatorOcillatorCalculation(FunctionalArchitecture):
         self.macd_line = ema_fast - ema_slow
 
         self.signal_line = self.macd_line.ewm(
-            span=["signal_len"],
+            span=self.config["signal_len"],
             adjust=False
         ).mean()
 
@@ -530,7 +529,8 @@ class IndicatorOcillatorCalculation(FunctionalArchitecture):
         )
 
         # Volume SMA
-        self.volume_sma = self.data["volume"].rolling(
+        volume = self.data["volume"] if "volume" in self.data.columns else self.data["Volume"]
+        self.volume_sma = volume.rolling(
             window=self.config["volume_sma_period"]
         ).mean()
 
@@ -584,17 +584,25 @@ class IndicatorOcillatorCalculation(FunctionalArchitecture):
 
         self.indicator_calculate()
         self.ocillator_calculate()
-
+        return self
         
 
 
 class TrendCalculator(FunctionalArchitecture):
 
-    def __init__(self, indicators):
+    def __init__(self,  indicators=None):
+        
+        super().__init__()
+        if indicators is None:
+            raise ValueError("indicators must be provided to TrendCalculator")
 
+        if data_ha is None:
+            data_ha = indicators.data_HA
+
+        
+        self.indicators = indicators
         self.smaslow = self.indicators.smaslow
         self.smafast = self.indicators.smafast
-        self.indicators = indicators
         self.df = pd.DataFrame(
             index=self.data_HA.index
         )
@@ -606,7 +614,6 @@ class TrendCalculator(FunctionalArchitecture):
 
     def trend_direction(self):
 
-        
         self.downtrend = (
             self.data["Close"].shift(1)
             < self.smaslow
@@ -616,20 +623,28 @@ class TrendCalculator(FunctionalArchitecture):
             self.data["Close"].shift(1)
             > self.smaslow
         )
+
     def volume_condition(self):
         # --------------------------------------------------
         # Volume conditions
         # --------------------------------------------------
 
-        self.volume_spike = (
+        volume = (
             self.data["volume"]
-            > self.data["volume"].rolling(5).mean()
+            if "volume" in self.data.columns
+            else self.data["Volume"]
+        )
+
+        self.volume_spike = (
+            volume
+            > volume.rolling(5).mean()
         )
 
         self.volume_spike_prev = (
-            self.data["volume"].shift(1)
-            > self.data["volume"].rolling(5).mean().shift(1)
+            volume.shift(1)
+            > volume.rolling(5).mean().shift(1)
         )
+
     def candle_midpoint(self):
         # --------------------------------------------------
         # Candle midpoint
@@ -638,7 +653,7 @@ class TrendCalculator(FunctionalArchitecture):
         self.df["avg_candle"] = (
             self.data["High"] + self.data["Low"]
         ) / 2
-        
+
     def candle_colors(self):
         # --------------------------------------------------
         # Candle colors
@@ -655,6 +670,7 @@ class TrendCalculator(FunctionalArchitecture):
             1,
             0
         )
+
     def Consecutive_bullish_candles(self):
         # --------------------------------------------------
         # Consecutive bullish candles
@@ -691,18 +707,28 @@ class TrendCalculator(FunctionalArchitecture):
                 self.df["COLOR"].shift(i) == 0
             )
 
-        # --------------------------------------------------
-        # Moving average cross
-        # --------------------------------------------------
+    # --------------------------------------------------
+    # Moving average cross
+    # --------------------------------------------------
     def moving_average_cross(self):
         self.ma_cross = (
             self.smafast >= self.smaslow
         )
 
     def calculate_all(self):
-        
-        return super().calculate_all()
-        
+
+        self.trend_direction()
+        self.volume_condition()
+        self.candle_midpoint()
+        self.candle_colors()
+        self.Consecutive_bullish_candles()
+        self.Consecutive_bearish_candles()
+        self.moving_average_cross()
+
+        return self
+
+    def trend_calculate(self):
+        return self.calculate_all()
 
 
 class ProcessData:
@@ -750,7 +776,7 @@ class ProcessData:
             data_ha=self.data_HA,
             indicators=self.indicators,
             configs=self.config
-        ).trend_calculate()
+        ).calculate_all()
 
         return self.trends
 
