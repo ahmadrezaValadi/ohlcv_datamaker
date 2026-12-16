@@ -10,13 +10,24 @@ from abc import ABC, abstractmethod
 class FunctionalArchitecture(ABC):
     
     
-    def __init__(self):
+    def __init__(self, data: pd.DataFrame, data_ha: pd.DataFrame=None, configs: dict=None, **kwargs):
         
-        super().__init__()
+        super().__init__(**kwargs)
+        self.data = data
+        self.config = {
+            **DEFAULT_CONFIG,
+            **(configs or {})
+        }
+
+        self.data_HA = data_ha
         
     @abstractmethod
     def calculate_all(self):
-        pass
+        """
+        calculate all returns the final data
+        """
+        
+        return self
 
 DEFAULT_CONFIG = {
     "SmaSlow": 50,
@@ -27,7 +38,7 @@ DEFAULT_CONFIG = {
     "rsi_ma_period": 14,
     "rsi_period": 16,
     "adx_period": 14,
-    "cci_period": 20,
+    "self.cci_period": 20,
     "ema_period": 50,
 
     "psar_start": 0.02,
@@ -55,21 +66,20 @@ DEFAULT_CONFIG = {
     "stoch_oversold": 20,
     "stoch_smoothK": 3,
     "stoch_smoothD": 3,
-
+    "fast_len" : 12,
+    "slow_len" : 26,
+    "signal_len" : 9,    
     "cci_cross_level": 100,
 }
 
-class CandleCalculation:
+class CandleCalculation(FunctionalArchitecture):
     
     
-    def __init__(self, data, data_ha=None, configs=None):
-
-        self.data = data
-        self.data_HA = data_ha
-        self.configs = configs or {}
-
-        self.rtol = self.configs.get("npRtol", 1e-5)
-        self.atol = self.configs.get("npAtol", 1e-8)
+    def __init__(self,):
+        
+        super().__init__()
+        self.rtol = self.config.get("npRtol", 1e-5)
+        self.atol = self.config.get("npAtol", 1e-8)
 
     # --------------------------------------------------
     # 1. CANDLE GEOMETRY
@@ -357,21 +367,20 @@ class CandleCalculation:
         self.relation_calculate()
         self.direction_calculate()
 
-        return self
+        
 
 
-class IndicatorOcillatorCalculation:
+class IndicatorOcillatorCalculation(FunctionalArchitecture):
 
-    def __init__(self, data, configs=None):
-
-        self.data = data
-        self.config = {
-            **DEFAULT_CONFIG,
-            **(configs or {})
-        }
-
-        self.data_HA = None
-
+    def __init__(self):
+        
+        super().__init__()
+        self.ha_instance = req.HeikinAshi()
+        self.ichimoku_instance = req.IchimokuCloud()
+        self.ma_instance = req.MovingAverages()        
+        self.cci_period = self.config["self.cci_period"]
+         
+        
     # --------------------------------------------------
     # 1. INDICATORS
     # --------------------------------------------------
@@ -379,22 +388,20 @@ class IndicatorOcillatorCalculation:
     def indicator_calculate(self):
 
         # Initialize indicator classes
-        ha_instance = req.HeikinAshi()
-        ichimoku_instance = req.IchimokuCloud()
-        ma_instance = req.MovingAverages()
+
 
         # Heikin Ashi
-        self.data_HA = ha_instance.calculate(
+        self.data_HA = self.ha_instance.calculate(
             self.data,
             n_digits=6
         )
 
         # Ichimoku
-        self.ichimoku = ichimoku_instance.calculate(
+        self.ichimoku = self.ichimoku_instance.calculate(
             self.data_HA
         )
 
-        self.ichimoku_resist = ichimoku_instance.calculate(
+        self.ichimoku_resist = self.ichimoku_instance.calculate(
             self.data_HA,
             medium_period=103
         )
@@ -404,18 +411,18 @@ class IndicatorOcillatorCalculation:
         )
 
         # Moving averages
-        self.smaslow = ma_instance.simple_moving_average(
+        self.smaslow = self.ma_instance.simple_moving_average(
             self.data["Close"],
             self.config["SmaSlow"]
         )
 
-        self.smafast = ma_instance.simple_moving_average(
+        self.smafast = self.ma_instance.simple_moving_average(
             self.data["Close"],
             self.config["SmaFast"]
         )
 
         # MAMA
-        self.mama = ma_instance.compute_mama_condition(
+        self.mama = self.ma_instance.compute_mama_condition(
             self.data_HA["Close"]
         )
 
@@ -464,16 +471,14 @@ class IndicatorOcillatorCalculation:
     def ocillator_calculate(self):
 
         # CCI
-        cci_period = self.config["cci_period"]
-
-        price = self.data_HA["Close"]
+        price = self.data_HA["Close"] 
 
         sma_price = price.rolling(
-            window=cci_period
+            window=self.cci_period
         ).mean()
 
         mean_abs_dev = price.rolling(
-            window=cci_period
+            window=self.cci_period
         ).apply(
             lambda x: np.abs(x - np.mean(x)).mean(),
             raw=True
@@ -501,24 +506,22 @@ class IndicatorOcillatorCalculation:
         ).mean()
 
         # MACD
-        fast_len = 12
-        slow_len = 26
-        signal_len = 9
+
 
         ema_fast = self.data["Close"].ewm(
-            span=fast_len,
+            span=self.config["fast_len"],
             adjust=False
         ).mean()
 
         ema_slow = self.data["Close"].ewm(
-            span=slow_len,
+            span=self.config["slow_len"],
             adjust=False
         ).mean()
 
         self.macd_line = ema_fast - ema_slow
 
         self.signal_line = self.macd_line.ewm(
-            span=signal_len,
+            span=["signal_len"],
             adjust=False
         ).mean()
 
@@ -542,7 +545,12 @@ class IndicatorOcillatorCalculation:
             window=self.config["bb_length"],
             num_std=self.config["bb_mult"]
         )
-
+        self.stochastic = StochasticSlow.calculate(
+            self.data,
+            length=self.config["stoch_length"],
+            smoothK=self.config["stoch_smoothK"],
+            smoothD=self.config["stoch_smoothD"]
+        )
         self.bb_upper = self.bollinger_bands[
             "Upper Band"
         ]
@@ -556,12 +564,7 @@ class IndicatorOcillatorCalculation:
         ]
 
         # Stochastic Slow
-        self.stochastic = StochasticSlow.calculate(
-            self.data,
-            length=self.config["stoch_length"],
-            smoothK=self.config["stoch_smoothK"],
-            smoothD=self.config["stoch_smoothD"]
-        )
+
 
         self.stoch_k = self.stochastic[
             "stoch_k"
@@ -582,47 +585,28 @@ class IndicatorOcillatorCalculation:
         self.indicator_calculate()
         self.ocillator_calculate()
 
-        return self
+        
 
 
-class TrendCalculator:
+class TrendCalculator(FunctionalArchitecture):
 
-    def __init__(
-        self,
-        data,
-        data_ha,
-        indicators,
-        configs=None
-    ):
+    def __init__(self, indicators):
 
-        self.data = data
-        self.data_HA = data_ha
+        self.smaslow = self.indicators.smaslow
+        self.smafast = self.indicators.smafast
         self.indicators = indicators
+        self.df = pd.DataFrame(
+            index=self.data_HA.index
+        )
 
-        self.config = {
-            **DEFAULT_CONFIG,
-            **(configs or {})
-        }
 
     # --------------------------------------------------
     # 1. TREND CALCULATIONS
     # --------------------------------------------------
 
-    def trend_calculate(self):
+    def trend_direction(self):
 
-        # Moving averages from indicator calculator
-        self.smaslow = self.indicators.smaslow
-        self.smafast = self.indicators.smafast
-
-        # Initialize output DataFrame
-        self.df = pd.DataFrame(
-            index=self.data_HA.index
-        )
-
-        # --------------------------------------------------
-        # Trend direction
-        # --------------------------------------------------
-
+        
         self.downtrend = (
             self.data["Close"].shift(1)
             < self.smaslow
@@ -632,7 +616,7 @@ class TrendCalculator:
             self.data["Close"].shift(1)
             > self.smaslow
         )
-
+    def volume_condition(self):
         # --------------------------------------------------
         # Volume conditions
         # --------------------------------------------------
@@ -646,7 +630,7 @@ class TrendCalculator:
             self.data["volume"].shift(1)
             > self.data["volume"].rolling(5).mean().shift(1)
         )
-
+    def candle_midpoint(self):
         # --------------------------------------------------
         # Candle midpoint
         # --------------------------------------------------
@@ -654,7 +638,8 @@ class TrendCalculator:
         self.df["avg_candle"] = (
             self.data["High"] + self.data["Low"]
         ) / 2
-
+        
+    def candle_colors(self):
         # --------------------------------------------------
         # Candle colors
         # --------------------------------------------------
@@ -670,7 +655,7 @@ class TrendCalculator:
             1,
             0
         )
-
+    def Consecutive_bullish_candles(self):
         # --------------------------------------------------
         # Consecutive bullish candles
         # --------------------------------------------------
@@ -688,10 +673,11 @@ class TrendCalculator:
                 self.df["COLOR"].shift(i) == 1
             )
 
+
+    def Consecutive_bearish_candles(self):
         # --------------------------------------------------
         # Consecutive bearish candles
-        # --------------------------------------------------
-
+        # --------------------------------------------------        
         bars_down = self.config["consecutiveBarsDown"]
 
         self.in_downtrend = pd.Series(
@@ -708,12 +694,15 @@ class TrendCalculator:
         # --------------------------------------------------
         # Moving average cross
         # --------------------------------------------------
-
+    def moving_average_cross(self):
         self.ma_cross = (
             self.smafast >= self.smaslow
         )
 
-        return self
+    def calculate_all(self):
+        
+        return super().calculate_all()
+        
 
 
 class ProcessData:
